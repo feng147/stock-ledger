@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-08",
+  "updatedAt": "2026-12-09",
   "source": "eastmoney fundf10 fhsp",
   "funds": {
     "512890": {
@@ -9,6 +9,14 @@
     "513530": {
       "name": "港股通红利ETF华泰柏瑞",
       "records": [
+        {
+          "year": "2026",
+          "recordDate": "2026-12-11",
+          "exDate": "2026-12-14",
+          "per10": 0.1,
+          "payDate": "2026-12-21",
+          "perUnit": 0.01
+        },
         {
           "year": "2026",
           "recordDate": "2026-11-13",
