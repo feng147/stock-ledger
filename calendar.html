@@ -432,6 +432,8 @@
  const KEY = "mmbf_stock_ledger_v2";
  const CACHE_KEY = "mmbf_div_cache_v1";
  const API = "https://datacenter-web.eastmoney.com/api/data/v1/get?reportName=RPT_SHAREBONUS_DET&columns=ALL&filter=(SECURITY_CODE=\"{CODE}\")&pageSize=60&pageNumber=1&sortColumns=REPORT_DATE&sortTypes=-1&source=WEB&client=WEB";
+ // F10 有最新的「实施方案」，但该接口没有 CORS；由同域 Pages Function 代理
+ const F10_API = "/api/f10?code=";
  const CACHE_TTL = 6 * 3600 * 1000; // 6 小时
  const SNAP_KEY = "mmbf_div_snap_v1"; // 快照（按当前持仓裁剪后）本机缓存
  const SNAP_TTL = 12 * 3600 * 1000; // 12 小时：快照合计约 1.5MB，不该每次打开都重下
@@ -675,6 +677,7 @@
  let allEvents = [];
  let recsByCode = {}; // code -> 归一化分红记录数组（股票/ETF 统一）
  let fundCache = {}; // ETF 分红缓存（按代码）
+ let f10Cache = {}; // F10 最新实施方案缓存（按代码；仅实时路径使用）
  let fundDividendsJson = null; // 基金分红快照（同域 fund_dividends.json，含登记/除息/发放日）
  let stockDividendsJson = null; // 股票分红快照（同域 stock_dividends.json，规避浏览器直连东方财富失败）
 
@@ -967,6 +970,73 @@
  return data;
  }
 
+ // F10 实施方案：浏览器直连没有 CORS，走同源 Pages Function /api/f10
+ async function fetchF10(code, force) {
+ if (!force && f10Cache[code]) return f10Cache[code];
+ try {
+ const r = await fetchWithTimeout(F10_API + encodeURIComponent(code), 8000);
+ if (!r.ok) return (f10Cache[code] = []);
+ const j = await r.json();
+ const rows = (j && Array.isArray(j.records)) ? j.records : [];
+ f10Cache[code] = rows;
+ return rows;
+ } catch (e) {
+ return (f10Cache[code] = []);
+ }
+ }
+
+ // "10派0.6元" -> 0.06；解析不到返回 null，不猜
+ function parseF10Ps(text) {
+ const m = /派\s*([\d.]+)\s*元/.exec(String(text || ""));
+ if (!m) return null;
+ const n = parseFloat(m[1]);
+ return isFinite(n) ? n / 10 : null;
+ }
+
+ function f10ToRecs(rows) {
+ return (rows || []).map(x => {
+ const planText = String((x && x.IMPL_PLAN_PROFILE) || "").trim();
+ const rawProgress = String((x && x.ASSIGN_PROGRESS) || "").trim();
+ if (/不分配|取消/.test(rawProgress) || /不分配|取消/.test(planText)) return null;
+ const recordDate = dateOnly(x && x.EQUITY_RECORD_DATE);
+ const exDate = dateOnly(x && x.EX_DIVIDEND_DATE);
+ const payDate = dateOnly(x && x.PAY_CASH_DATE) || exDate;
+ const hasDates = !!(recordDate || exDate);
+ const rawPs = x && x.PRETAX_BONUS_RMB;
+ const ps = rawPs != null && !isNaN(rawPs) ? Number(rawPs) / 10 : parseF10Ps(planText);
+ const rawYield = x && x.DIVIDENT_RATIO;
+ return {
+ ps: ps != null && isFinite(ps) ? ps : null,
+ planText,
+ // 已实施方案不再生成"预案"事件：实施公告日不是原预案日
+ planDate: hasDates ? null : dateOnly(x && x.NOTICE_DATE),
+ recordDate,
+ exDate,
+ payDate,
+ progress: rawProgress === "实施方案" ? "实施分配" : rawProgress,
+ reportDate: dateOnly(x && x.REPORT_DATE) || null, // F10 通常没有，保持 null
+ divYield: rawYield != null && !isNaN(rawYield) ? Number(rawYield) * 100 : null
+ };
+ }).filter(Boolean);
+ }
+
+ function recMergeKey(r) {
+ const d1 = r.recordDate || "", d2 = r.exDate || "";
+ if (d1 || d2) return "x|" + d1 + "|" + d2;
+ return "p|" + (r.planDate || "");
+ }
+
+ // datacenter 记录优先；F10 只补缺失，避免 9 月旧记录重复
+ function mergeRecs(base, extra) {
+ const out = (base || []).slice();
+ const seen = new Set(out.map(recMergeKey));
+ for (const r of (extra || [])) {
+ const k = recMergeKey(r);
+ if (!seen.has(k)) { seen.add(k); out.push(r); }
+ }
+ return out;
+ }
+
  // ETF/LOF/基金 分红：天天基金历史净值 JSONP（免 CORS），从 unitMoney 提取「每份派现金X元」及对应日期
  function fetchFundDividends(code) {
  return new Promise((resolve) => {
@@ -1034,6 +1104,7 @@
  // 只有新鲜快照才可直接信任（省一次实时请求）；过期快照一律以实时接口为准 ——
  // 这正是「持仓分红 chips 显示几秒后消失」的根因修复点。
  if (snapRecs.length && !force && snapFresh(stockDividendsJson && stockDividendsJson.updatedAt)) return snapRecs;
+ const f10Promise = fetchF10(code, force);
  let recs = [];
  try { recs = await fetchDividends(code, force); } catch (e) { recs = []; }
  const live = (recs || []).map(rec => ({
@@ -1048,9 +1119,11 @@
  reportDate: dateOnly(rec.REPORT_DATE),
  divYield: rec.DIVIDENT_RATIO ? rec.DIVIDENT_RATIO * 100 : null
  }));
- // 实时接口失败返回空：宁可继续显示旧快照，也不要把整月事件清空
- if (!live.length) return snapRecs;
- return live;
+ // RPT_SHAREBONUS_DET 对刚实施的方案可能滞后；F10 已实施方案补进来
+ const merged = mergeRecs(live, f10ToRecs(await f10Promise));
+ // 两条来源都失败返回空：宁可继续显示旧快照，也不要把整月事件清空
+ if (!merged.length) return snapRecs;
+ return merged;
  }
  // 加载分红快照：ETF 用同域 fund_dividends.json；股票用 stock_dividends.json（同域优先），
  // 缺失或过期时再从 GitHub raw 拉 Actions 每日刷新的最新版，保证页面自动新鲜、无需重部署。
@@ -1567,8 +1640,9 @@
  if (e.rec.recordDate) dates.push("股权登记 " + esc(e.rec.recordDate));
  if (e.rec.exDate) dates.push("除权除息 " + esc(e.rec.exDate) + (e.paySameDay ? "（同日发放）" : ""));
  if (e.rec.payDate && !e.paySameDay) dates.push("分红发放 " + esc(e.rec.payDate));
- // 归一化字段是 reportDate；原先读 REPORT_DATE 导致报告期永远不显示（基金没有报告期，不展示）
- const report = e.rec.reportDate && !isFundStock(e.stock) ? "<br>报告期：" + esc(e.rec.reportDate) : "";
+ // 归一化字段是 reportDate；原先读 REPORT_DATE 导致报告期永远不显示。
+ // F10 实施方案列表不带报告期；股票事件明确显示「—」，基金不展示。
+ const report = !isFundStock(e.stock) ? "<br>报告期：" + esc(e.rec.reportDate || "—") : "";
  return `<div class="day-ev">
  <div class="h"><span class="tag ${e.type}">${label}</span> ${esc(e.stock.name)} <span style="color:var(--text-3);font-weight:400">${esc(e.stock.code)}</span></div>
  <div class="r">方案：${esc(e.rec.planText || e.rec.IMPL_PLAN_PROFILE || "—")}<br>
@@ -1587,7 +1661,7 @@
  document.getElementById("toToday").onclick = () => { const n = new Date(); viewY = n.getFullYear(); viewM = n.getMonth(); renderCalendar(); };
  // 刷新：强制重拉实时接口与快照（含 GitHub raw）拿最新公告；不清空分红记录缓存，
  // 这样即使实时接口瞬时失败，也能回退到上一次成功拉取的数据，避免分红事件闪没
- document.getElementById("btnRefresh").onclick = () => { fundCache = {}; build(true); };
+ document.getElementById("btnRefresh").onclick = () => { fundCache = {}; f10Cache = {}; build(true); };
  // 分红提醒：SendKey 由用户自备（默认关闭），点按钮打开设置面板
  document.getElementById("btnNotify").addEventListener("click", () => {
  const inp = document.getElementById("scKeyInput");
