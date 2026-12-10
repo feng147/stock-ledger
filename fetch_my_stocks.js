@@ -50,6 +50,10 @@ function normalize(rec) {
     planDate: dateOnly(rec.PLAN_NOTICE_DATE),
     recordDate: dateOnly(rec.EQUITY_RECORD_DATE),
     exDate: dateOnly(rec.EX_DIVIDEND_DATE),
+    // 东财 RPT_SHAREBONUS_DET 没有派息日字段；A 股派息日与除息日一致
+    // （F10 PageAjax 的 PAY_CASH_DATE 对全量 233 只 / 433 条记录核对 433/433 相同）。
+    // 快照写入 payDate 供日历/卡片直接使用；前端仍保留 d.payDate || d.exDate 兜底。
+    payDate: dateOnly(rec.EX_DIVIDEND_DATE),
     progress: rec.ASSIGN_PROGRESS || '',
     reportDate: dateOnly(rec.REPORT_DATE),
     divYield: rec.DIVIDENT_RATIO != null && !isNaN(rec.DIVIDENT_RATIO) ? rec.DIVIDENT_RATIO * 100 : null

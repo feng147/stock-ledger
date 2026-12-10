@@ -149,6 +149,9 @@
  .stock-card .meta b { color: var(--text); font-weight: 600; }
  .stock-card .prog { display: inline-block; margin-top: 8px; font-size: 11px; padding: 2px 8px; border-radius: 3px; background: var(--gray-tag); color: var(--gray-text); }
  .stock-card .prog.done { background: #ecfdf5; color: #047857; }
+ .stock-card .pending { margin-top: 6px; font-size: 12px; color: var(--text-2); line-height: 1.5; }
+ .stock-card .pending b { color: var(--primary); font-weight: 600; }
+ .same-day { color: var(--text-3); font-size: 11px; font-weight: 400; }
 
  .empty { text-align: center; color: var(--text-3); padding: 40px 16px; }
  .empty a { color: var(--primary); }
@@ -329,7 +332,7 @@
 <div class="wrap">
  <div class="stat-row" id="stats"></div>
 
- <div class="section-title">分红月历 <span class="sub">数据来源：东方财富实时接口（股票）+ 同域快照 fund_dividends.json / stock_dividends.json（ETF 含登记·除息·发放日）· 按当前持仓自动拉取</span></div>
+ <div class="section-title">分红月历 <span class="sub">数据来源：东方财富 RPT_SHAREBONUS_DET 实时接口（股票）+ 同域快照 fund_dividends.json / stock_dividends.json（股票与 ETF 均含登记·除息·发放日，A 股发放日按除息日口径）· 按当前持仓自动拉取</span></div>
  <div class="cal-card">
  <div class="cal-head">
  <button class="cal-nav" id="prevM">◀</button>
@@ -354,7 +357,7 @@
  <div class="section-title">持仓分红概览 <span class="sub">当前持仓（含股票与 ETF）最新分红信息</span></div>
  <div class="stock-grid" id="stockGrid"></div>
 
- <div class="section-title">预计分红日 <span class="sub">股权登记日 / 除权除息日 · 按当前持仓（股票 + ETF）自动拉取 · 有未来记录显示「下次」，否则显示「最近」一次</span></div>
+ <div class="section-title">预计分红日 <span class="sub">股权登记日 / 除权除息日 / 分红发放日 · 按当前持仓（股票 + ETF）自动拉取 · 有未来记录显示「下次」，否则显示「最近」一次</span></div>
  <div class="list-card" id="divDates"></div>
 
  <div style="height:24px"></div>
@@ -691,13 +694,17 @@
  }
 
  // 把归一化记录展开成多个事件（预案/股权登记/除权除息/分红发放）
+ // 股票派息日与除息日通常同日：此时把「发放」并入除息事件（paySameDay），
+ // 不再生成第二条事件——否则日历会出现同一只股票同一天两条重复标签，
+ // 微信推送也会因类型不同而重复提醒。ETF 等发放日不同的，仍单独生成 pay 事件。
  function recordsToEvents(stock, records) {
  const out = [];
  (records || []).forEach(rec => {
+ const ex = dateOnly(rec.exDate), pay = dateOnly(rec.payDate);
  if (rec.planDate) out.push({ date: rec.planDate, type: "plan", stock, rec, ps: rec.ps });
  if (rec.recordDate)out.push({ date: rec.recordDate,type: "record", stock, rec, ps: rec.ps });
- if (rec.exDate) out.push({ date: rec.exDate, type: "ex", stock, rec, ps: rec.ps });
- if (rec.payDate) out.push({ date: rec.payDate, type: "pay", stock, rec, ps: rec.ps });
+ if (ex) out.push({ date: ex, type: "ex", stock, rec, ps: rec.ps, paySameDay: !!(pay && pay === ex) });
+ if (pay && (!ex || pay !== ex)) out.push({ date: pay, type: "pay", stock, rec, ps: rec.ps });
  });
  return out;
  }
@@ -787,8 +794,8 @@
  function eventFingerprint(e) {
  return ((e.stock && e.stock.code) || "?") + "|" + e.type + "|" + (e.date || "");
  }
- function eventTypeName(t) {
- return t === "plan" ? "预案公告" : t === "record" ? "股权登记" : t === "ex" ? "除权除息" : "分红发放";
+ function eventTypeName(t, sameDay) {
+ return t === "plan" ? "预案公告" : t === "record" ? "股权登记" : t === "ex" ? (sameDay ? "除权除息（同日发放）" : "除权除息") : "分红发放";
  }
  // 只推最近 7 天内公告、未来 90 天内发生的事件，避免历史数据刷屏
  function collectNotifiableEvents(log) {
@@ -821,7 +828,7 @@
  const lines = [
  "**" + e.stock.name + "**（" + e.stock.code + "）",
  "",
- "事件：" + eventTypeName(e.type),
+ "事件：" + eventTypeName(e.type, e.paySameDay),
  "日期：" + e.date
  ];
  const plan = rec.planText || rec.IMPL_PLAN_PROFILE;
@@ -829,6 +836,7 @@
  const prog = rec.progress || rec.ASSIGN_PROGRESS;
  if (prog) lines.push("进度：" + prog);
  if (e.ps != null) lines.push("每股红利：¥" + e.ps.toFixed(4));
+ if (e.paySameDay) lines.push("分红发放：同日（" + e.date + "）");
  return lines.join("\n");
  }
  async function sendServerChan(title, desp) {
@@ -1014,6 +1022,10 @@
  planDate: d.planDate || null,
  recordDate: d.recordDate || null,
  exDate: d.exDate || null,
+ // 东财 RPT_SHAREBONUS_DET 没有派息日字段，但 F10 的 PAY_CASH_DATE 与除息日一致
+ // （全量 233 只 / 433 条抽查 433/433 相同），因此快照无 payDate 时按除息日兜底；
+ // 未来快照若带 payDate，则优先使用快照值。
+ payDate: d.payDate || d.exDate || null,
  progress: d.progress || "分红",
  reportDate: d.reportDate || null,
  divYield: d.divYield != null ? d.divYield : null
@@ -1030,6 +1042,8 @@
  planDate: dateOnly(rec.PLAN_NOTICE_DATE),
  recordDate: dateOnly(rec.EQUITY_RECORD_DATE),
  exDate: dateOnly(rec.EX_DIVIDEND_DATE),
+ // 实时接口无派息日字段：优先用上游若返回的 PAY_CASH_DATE，否则按除息日兜底
+ payDate: dateOnly(rec.PAY_CASH_DATE) || dateOnly(rec.EX_DIVIDEND_DATE),
  progress: rec.ASSIGN_PROGRESS || "",
  reportDate: dateOnly(rec.REPORT_DATE),
  divYield: rec.DIVIDENT_RATIO ? rec.DIVIDENT_RATIO * 100 : null
@@ -1200,7 +1214,8 @@
  exDate: d.exDate || null,
  payDate: d.payDate || null,
  progress: "基金分红",
- reportDate: d.exDate || null,
+ // 基金没有 A 股式报告期；原先用除息日冒充会在弹窗里显示成「报告期」
+ reportDate: null,
  divYield: null
  }))
  : [];
@@ -1216,7 +1231,7 @@
  exDate: d.date,
  payDate: null,
  progress: "基金分红",
- reportDate: d.date,
+ reportDate: null,
  divYield: null
  }));
  if (!live.length) return snapRecs;
@@ -1420,18 +1435,23 @@
  const evs = eventsByDate[ds] || [];
  const isToday = dObj.getTime() === today.getTime();
  const isMobile = window.innerWidth <= 480;
- const chipLimit = isMobile ? 3 : 2;
+ // 原来桌面只显示 2 条、移动端反而显示 3 条，第三件事会被 +N 藏起来。
+ // 统一显示 4 条（银行分红日经常同时出现 3-4 个事件），超出的仍可点击整格查看全部。
+ const chipLimit = 4;
  const chips = evs.slice(0, chipLimit).map(e => {
- const txt = isMobile ? typeName(e.type) : `${e.stock.name}·${typeName(e.type)}`;
- return `<div class="chip ${e.type}" title="${esc(e.stock.name)} ${typeName(e.type)}">${esc(txt)}</div>`;
+ const label = chipLabel(e);
+ const txt = isMobile ? label : `${e.stock.name}·${label}`;
+ return `<div class="chip ${e.type}" title="${esc(e.stock.name)} ${label}">${esc(txt)}</div>`;
  }).join("");
- const more = evs.length > chipLimit ? `<div class="more">+${evs.length - chipLimit}</div>` : "";
+ const more = evs.length > chipLimit ? `<div class="more" title="点击查看全部事件">+${evs.length - chipLimit} 项</div>` : "";
  return `<div class="cell ${isToday ? "today" : ""}" onclick="openDay('${ds}')">
  <div class="dnum">${c}</div>${chips}${more}
  </div>`;
  }).join("");
  }
  function typeName(t) { return t === "plan" ? "预案" : t === "record" ? "登记" : t === "ex" ? "除息" : "发放"; }
+ // 除息与发放同日的股票显示合并标签，避免出现同一股票同一天两条重复 chip
+ function chipLabel(e) { return e.type === "ex" && e.paySameDay ? "除息·发放" : typeName(e.type); }
 
  function renderUpcoming() {
  const list = collectUpcoming();
@@ -1447,9 +1467,12 @@
  if (r.ex) dates.push("除息 " + dayStr(r.ex).slice(5).replace("-", "/"));
  if (r.pay) dates.push("发放 " + dayStr(r.pay).slice(5).replace("-", "/"));
  const isPay = r.payIn && !r.exIn;
+ // 同日除息+发放的股票只显示一个标签，避免读者误以为漏了发放日
+ const sameDayPay = !!(r.ex && r.pay && dayStr(r.ex) === dayStr(r.pay));
+ const tagLabel = isPay ? "发放" : (sameDayPay ? "除息·发放" : "除息");
  return `<div class="item">
  <div class="date"><div class="d1">${dd}</div><div class="d2">${wd}</div></div>
- <span class="tag ${isPay ? "pay" : "ex"}">${isPay ? "发放" : "除息"}</span>
+ <span class="tag ${isPay ? "pay" : "ex"}">${tagLabel}</span>
  <div class="body"><div class="t1">${esc(st.name)} <span style="color:var(--text-3);font-weight:400">${esc(st.code)}</span></div>
  <div class="t2">${esc(rec.planText || rec.IMPL_PLAN_PROFILE || "")} · 持仓 ${r.shares} ${unit}${dates.length ? " · " + dates.join(" · ") : ""}</div></div>
  <div class="amt">${fmtMoney(r.amount)}</div>
@@ -1468,28 +1491,35 @@
  const li = latestEx(recs);
  const fund = isFundStock(st);
  const unit = fund ? "份" : "股";
- if (!li) return `<div class="stock-card"><div class="nm">${esc(st.name)} <span class="cd">${esc(st.code)}</span></div><div class="t2" style="color:var(--text-3);margin-top:8px">暂无分红数据</div></div>`;
+ const etfTag = fund ? `<span class="prog">ETF</span>` : "";
+ // latestEx 只取「已除息」记录；未实施预案（有方案、无除息日）不会出现在卡片上，
+ // 单独提示，避免出现「日历有预案、卡片还是旧方案」。
+ const pend = (recs || []).filter(r => !r.exDate && r.ps).sort((a, b) => String(b.planDate || "").localeCompare(String(a.planDate || "")));
+ const pendHtml = pend.length ? `<div class="pending">另有预案${pend.length > 1 ? "（共 " + pend.length + " 笔）" : ""}：<b>${esc(pend[0].planText || "—")}</b> · ${esc(pend[0].progress || "—")}${pend[0].planDate ? "（" + esc(pend[0].planDate) + "）" : ""}</div>` : "";
+ if (!li) return `<div class="stock-card"><div class="nm">${esc(st.name)} <span class="cd">${esc(st.code)}</span>${etfTag}</div>${pendHtml || `<div class="t2" style="color:var(--text-3);margin-top:8px">暂无分红数据</div>`}</div>`;
  const ps = li.ps;
  const yld = st.price && ps ? ps / st.price * 100 : (li.divYield != null ? li.divYield : null);
  const done = li.progress === "实施分配" || li.progress === "实施" || li.progress === "基金分红";
- const tag = fund ? `<span class="prog">ETF</span>` : "";
+ const paySameDay = !!(!fund && li.payDate && li.exDate && li.payDate === li.exDate);
  return `<div class="stock-card">
- <div class="nm">${esc(st.name)} <span class="cd">${esc(st.code)}</span>${tag}</div>
+ <div class="nm">${esc(st.name)} <span class="cd">${esc(st.code)}</span>${etfTag}</div>
  <div class="plan">${esc(li.planText || (fund ? "基金分红" : "—"))}</div>
  <div class="meta">
  <div>${fund ? "每份红利" : "每股红利"}：<b>${ps != null ? "¥" + ps.toFixed(4) : "—"}</b></div>
  <div>股息率：<b>${yld != null ? yld.toFixed(2) + "%" : "—"}</b></div>
  <div>股权登记：<b>${esc(li.recordDate || "—")}</b></div>
  <div>除权除息：<b>${esc(li.exDate || "—")}</b></div>
- <div>分红发放：<b>${esc(li.payDate || "—")}</b></div>
+ <div>分红发放：<b>${esc(li.payDate || "—")}</b>${paySameDay ? ` <span class="same-day">（与除息同日）</span>` : ""}</div>
+ <div>报告期：<b>${esc(fund ? "—" : (li.reportDate || "—"))}</b></div>
  <div>持仓：<b>${sharesOf(st)} ${unit}</b></div>
  </div>
+ ${pendHtml}
  <span class="prog ${done ? "done" : ""}">${esc(li.progress || "—")}</span>
  </div>`;
  }).join("");
  }
 
- // 预计分红日：每只持仓一行，显示股权登记日 / 除权除息日（股票与 ETF 一致）
+ // 预计分红日：每只持仓一行，显示股权登记日 / 除权除息日 / 分红发放日（股票与 ETF 一致）
  // 优先展示未来（下次）记录，无未来记录则回退最近一次已发生的记录
  function renderDivDates() {
  const box = document.getElementById("divDates");
@@ -1506,12 +1536,14 @@
  const kind = future.length ? "next" : "last";
  const rd = pick && pick.recordDate ? pick.recordDate : "—";
  const ex = pick && pick.exDate ? pick.exDate : "—";
+ const pay = pick && pick.payDate ? pick.payDate : "—";
+ const paySame = !!(pick && pick.payDate && pick.exDate && pick.payDate === pick.exDate);
  const tag = pick ? (kind === "next" ? "下次" : "最近") : "暂无分红";
  const tagCls = pick ? kind : "last";
  const fund = isFundStock(st) ? ` <span class="prog">ETF</span>` : "";
  return `<div class="div-row">
  <div class="nm">${esc(st.name)}<span class="cd">${esc(st.code)}</span>${fund}</div>
- <div class="cols"><div>股权登记：<b>${esc(rd)}</b></div><div>除权除息：<b>${esc(ex)}</b></div></div>
+ <div class="cols"><div>股权登记：<b>${esc(rd)}</b></div><div>除权除息：<b>${esc(ex)}</b></div><div>分红发放：<b>${esc(pay)}</b>${paySame ? "（同日）" : ""}</div></div>
  <span class="k ${tagCls}">${tag}</span>
  </div>`;
  }).join("");
@@ -1528,14 +1560,21 @@
  const shares = sharesOf(e.stock);
  const amt = e.ps ? e.ps * shares : null;
  const unit = isFundStock(e.stock) ? "份" : "股";
- // 除息日是"预计到账"，发放日才是"已到账"，避免同一笔钱被读成两次收入
- const amtLabel = e.type === "pay" ? "到账：" : "预计：";
+ const label = chipLabel(e);
+ // 除息日是"预计到账"，发放日才是"已到账"；同日发放用合并文案，避免同一笔钱被读成两次收入
+ const amtLabel = e.type === "pay" ? "到账：" : (e.paySameDay ? "预计（当日发放）：" : "预计：");
+ const dates = [];
+ if (e.rec.recordDate) dates.push("股权登记 " + esc(e.rec.recordDate));
+ if (e.rec.exDate) dates.push("除权除息 " + esc(e.rec.exDate) + (e.paySameDay ? "（同日发放）" : ""));
+ if (e.rec.payDate && !e.paySameDay) dates.push("分红发放 " + esc(e.rec.payDate));
+ // 归一化字段是 reportDate；原先读 REPORT_DATE 导致报告期永远不显示（基金没有报告期，不展示）
+ const report = e.rec.reportDate && !isFundStock(e.stock) ? "<br>报告期：" + esc(e.rec.reportDate) : "";
  return `<div class="day-ev">
- <div class="h"><span class="tag ${e.type}">${typeName(e.type)}</span> ${esc(e.stock.name)} <span style="color:var(--text-3);font-weight:400">${esc(e.stock.code)}</span></div>
+ <div class="h"><span class="tag ${e.type}">${label}</span> ${esc(e.stock.name)} <span style="color:var(--text-3);font-weight:400">${esc(e.stock.code)}</span></div>
  <div class="r">方案：${esc(e.rec.planText || e.rec.IMPL_PLAN_PROFILE || "—")}<br>
  进度：${esc(e.rec.progress || e.rec.ASSIGN_PROGRESS || "—")}<br>
- 每股红利：${e.ps != null ? "¥" + e.ps.toFixed(3) : "—"}　持仓：${shares} ${unit}${amt != null ? "　" + amtLabel + fmtMoney(amt) : ""}
- ${e.rec.REPORT_DATE ? "<br>报告期：" + esc(dateOnly(e.rec.REPORT_DATE)) : ""}</div>
+ 每股红利：${e.ps != null ? "¥" + e.ps.toFixed(4) : "—"}　持仓：${shares} ${unit}${amt != null ? "　" + amtLabel + fmtMoney(amt) : ""}${report}
+ ${dates.length ? "<br>日期：" + dates.join(" · ") : ""}</div>
  </div>`;
  }).join("");
  }
