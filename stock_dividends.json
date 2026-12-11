@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-10",
+  "updatedAt": "2026-12-11",
   "source": "eastmoney RPT_SHAREBONUS_DET (snapshot)",
   "stocks": {
     "300014": {
@@ -1720,7 +1720,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2025-06-30",
-          "divYield": null
+          "divYield": 0.7001977658
         },
         {
           "ps": 1.41,
@@ -1753,7 +1753,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2024-09-30",
-          "divYield": null
+          "divYield": 0.8819284836
         },
         {
           "ps": 4.0600000000000005,
@@ -5140,7 +5140,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": 1.8181818182
+          "divYield": 1.8108651911
         },
         {
           "ps": 0.13999999999999999,
@@ -5826,7 +5826,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": null
+          "divYield": 1.6877470356
         },
         {
           "ps": 0.41,
@@ -6408,7 +6408,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": 2.4506578947
+          "divYield": 2.4535403434
         },
         {
           "ps": 1.003,
@@ -8888,14 +8888,14 @@
       "records": [
         {
           "ps": 1.3,
-          "planText": "10派13.00元(含税)",
+          "planText": "10派13.00元(含税,扣税后11.70元)",
           "planDate": "2026-11-17",
-          "recordDate": null,
-          "exDate": null,
-          "payDate": null,
-          "progress": "股东大会决议通过",
+          "recordDate": "2026-12-17",
+          "exDate": "2026-12-18",
+          "payDate": "2026-12-18",
+          "progress": "实施分配",
           "reportDate": "2026-06-30",
-          "divYield": null
+          "divYield": 2.8914590747
         },
         {
           "ps": 1.2,
@@ -14276,7 +14276,7 @@
           "payDate": null,
           "progress": "预披露",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 0.5497526113
         },
         {
           "ps": 0.26,
@@ -15813,7 +15813,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 1.6601815824
         },
         {
           "ps": null,
@@ -21666,7 +21666,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": null
+          "divYield": 1.1499540018
         },
         {
           "ps": 0.96,
@@ -23070,7 +23070,7 @@
           "payDate": "2026-12-16",
           "progress": "实施分配",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 1.2103746398
         },
         {
           "ps": 0.9,
@@ -26449,7 +26449,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 1.8117901567999999
         },
         {
           "ps": 0.65,
@@ -27014,7 +27014,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": 2.0967741935
+          "divYield": 2.1103896104
         },
         {
           "ps": 0.27799999999999997,
@@ -28973,7 +28973,7 @@
           "payDate": "2026-12-11",
           "progress": "实施分配",
           "reportDate": "2026-06-30",
-          "divYield": 1.9332566167999998
+          "divYield": 1.9221967963
         },
         {
           "ps": 0.1684,
@@ -31239,7 +31239,7 @@
           "payDate": "2026-12-11",
           "progress": "实施分配",
           "reportDate": "2026-06-30",
-          "divYield": 2.3130434783
+          "divYield": 2.3170731707
         },
         {
           "ps": 0.0953,
@@ -32484,7 +32484,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 1.4471910112000002
         },
         {
           "ps": null,
@@ -34564,7 +34564,7 @@
           "payDate": "2026-12-14",
           "progress": "实施分配",
           "reportDate": "2026-06-30",
-          "divYield": 1.6962025316
+          "divYield": 1.6694352158999999
         },
         {
           "ps": 0.2029,
@@ -34970,7 +34970,7 @@
           "payDate": "2026-12-11",
           "progress": "实施分配",
           "reportDate": "2026-06-30",
-          "divYield": 1.6713483146
+          "divYield": 1.6620111731999998
         },
         {
           "ps": 0.1169,
@@ -38028,7 +38028,7 @@
           "payDate": "1992-03-23",
           "progress": "实施分配",
           "reportDate": "1991-12-31",
-          "divYield": 1.6556291391
+          "divYield": 1.652892562
         },
         {
           "ps": 0.3,
@@ -38626,7 +38626,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": 0.7862407861999999
+          "divYield": 0.7766990291
         },
         {
           "ps": 0.013033300000000001,
@@ -39998,7 +39998,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": 2.5654181632
+          "divYield": 2.5157232703999997
         },
         {
           "ps": 2,
@@ -42161,7 +42161,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 0.8814455707000001
         },
         {
           "ps": 3.4,
@@ -44846,7 +44846,7 @@
           "payDate": null,
           "progress": "实施分配",
           "reportDate": "2003-12-31",
-          "divYield": null
+          "divYield": 2.3547880691
         },
         {
           "ps": 0.3,
@@ -44857,7 +44857,7 @@
           "payDate": null,
           "progress": "实施分配",
           "reportDate": "2002-12-31",
-          "divYield": null
+          "divYield": 1.1773940345
         },
         {
           "ps": 0.12,
@@ -44868,7 +44868,7 @@
           "payDate": null,
           "progress": "实施分配",
           "reportDate": "2000-12-31",
-          "divYield": null
+          "divYield": 0.4709576138
         }
       ]
     },
@@ -47634,7 +47634,7 @@
           "payDate": null,
           "progress": "股东大会否决",
           "reportDate": "2017-12-31",
-          "divYield": null
+          "divYield": 1.2222222221999999
         },
         {
           "ps": 0.25,
@@ -48073,7 +48073,7 @@
           "payDate": null,
           "progress": "董事会决议通过",
           "reportDate": "2026-09-30",
-          "divYield": null
+          "divYield": 0.1340782123
         },
         {
           "ps": 0.10992310000000001,
@@ -54170,7 +54170,7 @@
           "payDate": null,
           "progress": "股东大会决议通过",
           "reportDate": "2026-06-30",
-          "divYield": null
+          "divYield": 1.1737089202
         },
         {
           "ps": 0.075,
