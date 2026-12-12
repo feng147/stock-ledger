@@ -174,6 +174,7 @@
  .stock-card.collapsed .card-row,
  .stock-card.collapsed .yield-note,
  .stock-card.collapsed .cost-note,
+ .stock-card.collapsed .diluted-note,
  .stock-card.collapsed .card-side,
  .stock-card.collapsed .summary-pink,
  .stock-card.collapsed .realized-note,
@@ -192,9 +193,11 @@
  .cost-yield { font-family: var(--font-mono); font-size: 11.5px; color: var(--text-2); }
  .yield-note { font-size: 10.5px; color: var(--text-3); margin: 6px 0 0; padding: 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
  .cost-note { font-size: 10.5px; color: var(--text-3); margin: 2px 0 0; padding: 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
+ .diluted-note { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; font-size: 10.5px; color: var(--text-3); margin: 4px 0 0; padding: 0; font-variant-numeric: tabular-nums; line-height: 1.5; }
+ .diluted-note b { font-family: var(--font-mono); font-size: 12px; font-weight: 700; color: var(--text); }
 
  /* 输入字段：去掉盒子，改为下划线填报位 */
- .input-row { display: grid; grid-template-columns: 1fr 1fr; gap: 0 18px; margin-top: 13px; }
+ .input-row { display: grid; grid-template-columns: 1fr 1fr 84px; gap: 0 18px; margin-top: 13px; }
  .field-compact {
  background: transparent; border: none; border-bottom: 1px solid var(--ink-2);
  border-radius: 0; padding: 4px 0 5px;
@@ -673,6 +676,11 @@
  </div>
  </div>
  <div class="field">
+ <label>费率（%）<span class="label-badge">自动计入成本</span></label>
+ <input id="sFeeRate" type="number" step="0.0001" min="0" placeholder="0" />
+ <div class="hint">买入/卖出按「成交额 × 费率」计入成本，并与交易里的手续费叠加；留空或 0 表示不启用。例：0.03 表示 0.03%（万三）。</div>
+ </div>
+ <div class="field">
  <div class="field-label-wrap">
  <label>所属板块</label>
  <span class="label-badge">请确认</span>
@@ -928,11 +936,11 @@
  if (!map[c]) map[c] = { qty: 0, avgCost: 0, name: t.name };
  const h = map[c]; const amount = t.price * t.qty;
  if (t.type === "buy") {
- const total = amount + (t.fee||0); const nq = h.qty + t.qty;
+ const total = amount + tradeFee(t); const nq = h.qty + t.qty;
  h.avgCost = nq > 0 ? (h.qty * h.avgCost + total) / nq : 0; h.qty = nq;
  tradePnl[t.id] = 0;
  } else {
- const proceeds = amount - (t.fee||0); const cb = h.avgCost * t.qty;
+ const proceeds = amount - tradeFee(t); const cb = h.avgCost * t.qty;
  tradePnl[t.id] = proceeds - cb; h.qty = Math.max(0, h.qty - t.qty);
  if (h.qty === 0) h.avgCost = 0;
  }
@@ -966,6 +974,32 @@
  s.cost = 0;
  }
  }
+ // 费率改动后按交易流水重算派生成本；只处理已设费率的标的，
+ // 未设费率的标的原样保留，历史数据与旧版本显示完全一致。
+ function resyncStockCost(code) {
+ const s = (state.stocks || []).find(x => (x.code || "") === (code || ""));
+ if (!s) return;
+ const { map } = compute();
+ const h = map[code || ""];
+ if (!h) return;
+ s.shares = h.qty;
+ s.cost = h.qty > 0 ? h.avgCost : 0;
+ }
+ function resyncRateStocks() {
+ let changed = false;
+ const { map } = compute();
+ (state.stocks || []).forEach(s => {
+ if (!("feeRate" in s)) return;
+ const hasTrades = (state.trades || []).some(t => (t.code || "") === (s.code || ""));
+ if (!hasTrades) return;
+ const h = map[s.code || ""];
+ if (!h) return;
+ const nextCost = h.qty > 0 ? h.avgCost : 0;
+ if (s.shares !== h.qty) { s.shares = h.qty; changed = true; }
+ if (s.cost !== nextCost) { s.cost = nextCost; changed = true; }
+ });
+ return changed;
+ }
 
  function fmt(n, d=2) {
  if (n === null || n === undefined || isNaN(n)) return "—";
@@ -979,6 +1013,24 @@
  function priceDecimals(code) { const s = stockByCode(code); return s && isFundStock(s) ? 3 : 2; }
  // 成本价展示小数位：个股 2 位、场内基金/ETF 3 位（与现价口径一致）
  function costDecimals(s) { return isFundStock(s) ? 3 : 2; }
+ // 费率（%）：每个标的单独记录。买入/卖出按「成交额 × 费率%」计入成本；
+ // 未设置（null / 0 / 空）一律按 0 处理，保证旧数据的计算结果完全不变。
+ function feeRateOf(s) {
+ const r = Number(s && s.feeRate);
+ return Number.isFinite(r) && r > 0 ? r : 0;
+ }
+ function rateFeeOf(amount, s) { return (Number(amount) || 0) * feeRateOf(s) / 100; }
+ // 单笔交易计入成本的费用 = 手工手续费 + 成交额 × 费率（两者叠加）
+ function tradeFee(t) {
+ if (!t) return 0;
+ const amount = (Number(t.price) || 0) * (Number(t.qty) || 0);
+ return (Number(t.fee) || 0) + rateFeeOf(amount, stockByCode(t.code));
+ }
+ // 费率展示：去掉多余尾零（0.03 → 0.03）
+ function fmtRate(r) {
+ const n = Number(r);
+ return Number.isFinite(n) && n > 0 ? String(Number(n.toFixed(6))) : "0";
+ }
  // 填报位用：不分组、不带千分位，否则 number 输入框会判为非法值
  function fmtInput(n, d) { return (n === null || n === undefined || isNaN(n)) ? "" : Number(n).toFixed(d); }
  // 币种：currency 是本应用唯一的货币字段（CNY 缺省 / HKD / USD）
@@ -1148,6 +1200,7 @@
  state.trades = mergeArr(state.trades, r.trades);
  state.deleted = Array.from(new Set([...(state.deleted || []), ...(r.deleted || [])]));
  applyDeleted(state);
+ resyncRateStocks();
  save({ noTouch: true, skipPush: true });
  }
  await gistPushState();
@@ -1174,6 +1227,7 @@
  state.trades = mergeArr(state.trades, r.trades);
  state.deleted = Array.from(new Set([...(state.deleted || []), ...(r.deleted || [])]));
  applyDeleted(state);
+ resyncRateStocks();
  sync.lastSeen = Date.now();
  saveSyncCfg();
  save({ noTouch: true, skipPush: true });
@@ -1300,7 +1354,7 @@
  (state.trades || []).forEach(t => {
  if ((t.code || "") !== code) return;
  const amt = (Number(t.price) || 0) * (Number(t.qty) || 0);
- const fee = Number(t.fee) || 0;
+ const fee = tradeFee(t);
  if (t.type === "buy") bought += amt + fee;
  else if (t.type === "sell") sold += amt - fee;
  });
@@ -1339,13 +1393,15 @@
  // 只有“买卖流水能对上剩余持仓”时摊薄才有意义：净投入 ≤ 0 说明已全部回本或数据不匹配，回退均价
  const netIn = flow.bought - flow.sold;
  const canDilute = flow.hasFlow && shares > 0 && netIn > 0;
+ const feeRate = feeRateOf(s);
+ const feeRateActive = feeRate > 0 && flow.hasFlow;
  const dilutedNet = canDilute ? netIn : 0;
  const dilutedCost = canDilute ? Math.max(0, (dilutedNet - divTotal) / shares) : adjCost;
  // basisCost：当前选中口径下用于展示与浮盈计算的成本价
  const basisCost = (costMode === "diluted" && canDilute) ? dilutedCost : adjCost;
  // basisTotal：剩余持仓的成本基数（百分比分母）
  const basisTotal = canDilute && costMode === "diluted" ? dilutedNet : adjCost * shares;
- return { shares, cost, adjCost, pastDiv, dilutedCost, basisCost, basisTotal, dilutedNet, canDilute };
+ return { shares, cost, adjCost, pastDiv, dilutedCost, basisCost, basisTotal, dilutedNet, canDilute, feeRate, feeRateActive, hasFlow: flow.hasFlow };
  }
 
  // ---------- Render ----------
@@ -1389,7 +1445,7 @@
  }
  const totalMV = state.stocks.reduce((sum,s)=> sum + effectiveStock(s).shares*(Number(s.price)||0), 0);
  const rows = list.map(s => {
- const { shares, cost, adjCost, pastDiv, basisCost, basisTotal, canDilute } = effectiveStock(s);
+ const { shares, cost, adjCost, pastDiv, basisCost, basisTotal, canDilute, dilutedCost, feeRate, feeRateActive, hasFlow } = effectiveStock(s);
  const price = Number(s.price) || 0;
  const prev = Number(s.prevClose) || 0;
  const chg = prev > 0 ? (price - prev) / prev * 100 : null;
@@ -1443,6 +1499,13 @@
  else if (pastDiv > 0) tipParts.push(`成本价已扣累计分红 ${cur}${fmt(pastDiv,3)}/股`);
  if (pastDiv > 0) tipParts.push(`原始成本 ${cur}${fmt(cost, dec)}，已扣分红 ${cur}${fmt(pastDiv,3)}`);
  const costTip = tipParts.join("；");
+ // 实际摊薄成本（含费率）：无论当前口径是均价还是摊薄，卡片都固定展示这一行
+ const dilutedText = (shares > 0 && canDilute) ? `${cur}${fmt(dilutedCost, dec)}` : "—";
+ const dilutedWhy = (shares > 0 && canDilute) ? "" : (hasFlow ? "（净投入≤0，按均价口径）" : "（暂无买卖流水）");
+ const rateLabel = feeRate > 0 ? `费率 ${fmtRate(feeRate)}%` : "费率未设置（按 0）";
+ const rateState = feeRate > 0 ? (feeRateActive ? " · 生效" : " · 未生效") : "";
+ const rateTagCls = feeRate > 0 ? (feeRateActive ? "tag-green" : "tag-yellow") : "tag-gray";
+ const dilutedTip = "实际摊薄成本（含费率）＝（累计买入额 + 买入手续费 + 买入成交额×费率 − 累计卖出额 − 卖出手续费 − 卖出成交额×费率 − 已得分红）÷ 持股数";
  const collapsed = collapsedIds.has(s.id);
  return `
  <div class="stock-card${collapsed ? " collapsed" : ""}" data-id="${s.id}">
@@ -1469,6 +1532,7 @@
  </div>
  <div class="yield-note">股息率(TTM) = 上一年度合计分红 ${cur}${fmt(div,3)} ÷ 现价 ${cur}${fmt(price,2)}</div>
  <div class="cost-note"${costTip ? ` title="${costTip}"` : ""}>${shareText} · ${costText}</div>
+ <div class="diluted-note" title="${dilutedTip}">实际摊薄成本（含费率） <b>${dilutedText}</b> <span class="tag ${rateTagCls}">${rateLabel}${rateState}</span>${dilutedWhy ? `<span>${dilutedWhy}</span>` : ""}</div>
  </div>
  <div class="card-side">
  <div class="input-row">
@@ -1479,6 +1543,10 @@
  <div class="field-compact">
  <label title="手填买入成本，展示时自动扣减累计已除息分红">成本价</label>
  <input type="number" step="0.001" data-cost="${s.id}" value="${cost > 0 ? fmtInput(cost, costDecimals(s)) : ""}" placeholder="${costDecimals(s) === 3 ? "0.000" : "0.00"}">
+ </div>
+ <div class="field-compact">
+ <label title="费率（%）：买入/卖出按成交额 × 费率计入成本；改动即时重算；留空=0">费率(%)</label>
+ <input type="number" step="0.0001" min="0" data-fee-rate="${s.id}" value="${feeRate > 0 ? fmtRate(feeRate) : ""}" placeholder="0">
  </div>
  </div>
  <div class="summary-pink">
@@ -1520,6 +1588,10 @@
  ? `<td class="${cls(pnl)}">${sign(pnl)}¥${fmt(pnl)}</td>`
  : `<td style="color:#8A8272">—</td>`;
  const amount = t.price * t.qty;
+ const feeTotal = tradeFee(t);
+ const feeTip = feeTotal > (Number(t.fee)||0)
+ ? `手工 ¥${fmt(t.fee||0)} + 费率 ¥${fmt(feeTotal-(Number(t.fee)||0))}`
+ : "";
  return `
  <tr>
  <td><div class="td-name">${escapeHtml(t.name)}</div><div class="td-sub">${escapeHtml(t.code||"")} · ${t.date}</div></td>
@@ -1527,7 +1599,7 @@
  <td class="mono">${fmt(t.price, priceDecimals(t.code))}</td>
  <td class="mono">${fmt(t.qty,0)}</td>
  <td class="mono">¥${fmt(amount)}</td>
- <td class="mono">¥${fmt(t.fee||0)}</td>
+ <td class="mono"${feeTip ? ` title="${feeTip}"` : ""}>¥${fmt(feeTotal)}</td>
  ${pnlCell}
  <td><button class="link-like" data-del-trade="${t.id}">删除</button></td>
  </tr>`;
@@ -1967,6 +2039,7 @@
  setCheck("sInFund", s.fundType === "场内基金" || /^(ETF|LOF)$/.test(s.sector||""));
  setCheck("sOutFund", s.fundType === "场外基金");
  setCheck("sDivConfirmed", !!s.dividendConfirmed);
+ $("#sFeeRate").value = s.feeRate > 0 ? String(Number(s.feeRate)) : "";
  } else {
  $("#stockTitle").textContent = "添加股票";
  $("#stockSave").textContent = "添加股票";
@@ -2000,15 +2073,23 @@
  if (!sector && isUS) sector = "美股";
  const price = num($("#sPrice").value);
  const dividend = num($("#sDividend").value);
+ const feeRate = num($("#sFeeRate").value);
  const yieldVal = price && dividend ? dividend / price * 100 : null;
+ const prevRec = editingStockId ? state.stocks.find(x=>x.id===editingStockId) : null;
+ const prevRate = prevRec ? feeRateOf(prevRec) : 0;
+ const rateVal = (feeRate && feeRate > 0) ? feeRate : 0;
  const data = {
  name, code, sector,
  price, dividend, yield: yieldVal,
  currency, fundType, dividendConfirmed: getCheck("sDivConfirmed")
  };
+ // 未设置费率且此前也没有该字段时，不写入 feeRate，保证旧数据结构不变
+ if (rateVal > 0 || (prevRec && "feeRate" in prevRec)) data.feeRate = rateVal;
  let rec;
  if (editingStockId) { rec = state.stocks.find(x=>x.id===editingStockId); if (rec) Object.assign(rec, data); }
  else { rec = { id: uid(), ...data }; state.stocks.push(rec); }
+ // 费率变化只重算该标的的历史交易派生成本（追溯生效；清空回 0 同样还原）
+ if (rateVal !== prevRate) resyncStockCost(code);
  save({ touch: [rec] }); renderAll(); closeMask("stockMask"); toast("已保存");
  };
  function num(v) { return v === "" || v == null ? null : Number(v); }
@@ -2037,14 +2118,24 @@
  }
  $("#btnAddTrade").onclick = () => openTradeModal();
  function updateTradePreview() {
+ const code = $("#tStock").value;
+ const s = state.stocks.find(x => (x.code || "") === code);
  const price = parseFloat($("#tPrice").value), qty = parseFloat($("#tQty").value), fee = parseFloat($("#tFee").value)||0;
  const el = $("#tradePreview");
  if (!isNaN(price) && !isNaN(qty) && qty>0) {
  const amount = price*qty;
- el.textContent = tradeDir==="buy" ? `买入金额 ¥${fmt(amount)}，含手续费合计 ¥${fmt(amount+fee)}` : `卖出金额 ¥${fmt(amount)}，扣除手续费到账 ¥${fmt(amount-fee)}`;
+ const rate = feeRateOf(s);
+ const rateFee = rateFeeOf(amount, s);
+ const cur = currencyOf(s);
+ const rateNote = rate > 0 ? `（费率 ${fmtRate(rate)}% ≈ ${cur}${fmt(rateFee)}）` : "";
+ const totalFee = fee + rateFee;
+ el.textContent = tradeDir==="buy"
+ ? `买入金额 ${cur}${fmt(amount)}，含手续费合计 ${cur}${fmt(amount+totalFee)}${rateNote}`
+ : `卖出金额 ${cur}${fmt(amount)}，扣除手续费到账 ${cur}${fmt(amount-totalFee)}${rateNote}`;
  } else el.textContent = "";
  }
  ["tPrice","tQty","tFee"].forEach(id => $("#"+id).addEventListener("input", updateTradePreview));
+ $("#tStock").addEventListener("change", updateTradePreview);
 
  $("#tradeSave").onclick = () => {
  const code = $("#tStock").value.trim();
@@ -2097,7 +2188,7 @@
  <div class="hist-left">
  <div><span class="tag-${t.type}">${t.type === "buy" ? "买入" : "卖出"}</span>
  <span class="hist-date">${t.date}</span></div>
- <div class="hist-sub">${fmt(t.price, priceDecimals(t.code))} × ${fmt(t.qty, 0)} 股${t.fee ? ` · 费 ¥${fmt(t.fee)}` : ""}</div>
+ <div class="hist-sub">${fmt(t.price, priceDecimals(t.code))} × ${fmt(t.qty, 0)} 股${tradeFee(t) > 0 ? ` · 费 ¥${fmt(tradeFee(t))}` : ""}</div>
  ${t.note ? `<div class="hist-note">${escapeHtml(t.note)}</div>` : ""}
  </div>
  <div class="hist-right">
@@ -2143,24 +2234,30 @@
  // 改为：输入时只更新数据并落盘（不打戳不推送）；数值确定（change）后再重绘 + 推送一次。
  function inlineEditing() {
  const a = document.activeElement;
- return !!(a && a.dataset && (a.dataset.shares || a.dataset.cost));
+ return !!(a && a.dataset && (a.dataset.shares || a.dataset.cost || a.dataset.feeRate));
  }
  let inlinePushTimer = null;
  document.addEventListener("input", e => {
- const id = e.target.dataset.shares || e.target.dataset.cost;
+ const id = e.target.dataset.shares || e.target.dataset.cost || e.target.dataset.feeRate;
  if (!id) return;
  const s = state.stocks.find(x => x.id === id);
  if (!s) return;
  const val = e.target.value === "" ? null : Number(e.target.value);
- if (e.target.dataset.shares) s.shares = val; else s.cost = val;
+ if (e.target.dataset.shares) s.shares = val;
+ else if (e.target.dataset.cost) s.cost = val;
+ else s.feeRate = (val && val > 0) ? val : 0;
  save({ touch: [s], skipPush: true });
  // 停止输入 1.2 秒后补一次推送，保证改动最终会同步到其它设备
  clearTimeout(inlinePushTimer);
  inlinePushTimer = setTimeout(() => { if (sync.enabled && !suppressPush) pushSync(); }, 1200);
  });
  document.addEventListener("change", e => {
- const id = e.target.dataset.shares || e.target.dataset.cost;
+ const id = e.target.dataset.shares || e.target.dataset.cost || e.target.dataset.feeRate;
  if (!id) return;
+ if (e.target.dataset.feeRate) {
+ const fs2 = state.stocks.find(x => x.id === id);
+ if (fs2) { resyncStockCost(fs2.code); save({ touch: [fs2], skipPush: true }); }
+ }
  renderWatch();
  if (sync.enabled && !suppressPush) pushSync();
  });

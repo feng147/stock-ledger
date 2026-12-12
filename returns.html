@@ -447,6 +447,17 @@
  document.body.appendChild(el); setTimeout(() => el.remove(), 1800);
  }
 
+ // 费率（%）：与记账页一致，单笔费用 = 手工手续费 + 成交额×费率；未设置按 0
+ function feeRateOf(s) {
+ const r = Number(s && s.feeRate);
+ return Number.isFinite(r) && r > 0 ? r : 0;
+ }
+ function tradeFee(t) {
+ if (!t) return 0;
+ const s = (state.stocks || []).find(x => (x.code || "") === (t.code || ""));
+ const amount = (Number(t.price) || 0) * (Number(t.qty) || 0);
+ return (Number(t.fee) || 0) + amount * feeRateOf(s) / 100;
+ }
  function compute() {
  const map = {};
  const ordered = (state.trades || []).slice().sort((a,b)=> (a.date<b.date?-1:a.date>b.date?1:0));
@@ -455,10 +466,10 @@
  if (!map[c]) map[c] = { qty: 0, avgCost: 0, name: t.name };
  const h = map[c]; const amount = t.price * t.qty;
  if (t.type === "buy") {
- const total = amount + (t.fee||0); const nq = h.qty + t.qty;
+ const total = amount + tradeFee(t); const nq = h.qty + t.qty;
  h.avgCost = nq > 0 ? (h.qty * h.avgCost + total) / nq : 0; h.qty = nq;
  } else {
- const proceeds = amount - (t.fee||0); h.qty = Math.max(0, h.qty - t.qty);
+ const proceeds = amount - tradeFee(t); h.qty = Math.max(0, h.qty - t.qty);
  if (h.qty === 0) h.avgCost = 0;
  }
  }
