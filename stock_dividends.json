@@ -1,5 +1,5 @@
 {
-  "updatedAt": "2026-12-11",
+  "updatedAt": "2026-12-12",
   "source": "eastmoney RPT_SHAREBONUS_DET (snapshot)",
   "stocks": {
     "300014": {
@@ -15806,12 +15806,12 @@
       "records": [
         {
           "ps": 25.6,
-          "planText": "10派256.00元(含税)",
+          "planText": "10派256.00元(含税,扣税后230.40元)",
           "planDate": "2026-11-28",
-          "recordDate": null,
-          "exDate": null,
-          "payDate": null,
-          "progress": "董事会决议通过",
+          "recordDate": "2026-12-17",
+          "exDate": "2026-12-18",
+          "payDate": "2026-12-18",
+          "progress": "实施分配",
           "reportDate": "2026-09-30",
           "divYield": 1.6601815824
         },
@@ -54163,12 +54163,12 @@
       "records": [
         {
           "ps": 0.05,
-          "planText": "10派0.50元(含税)",
+          "planText": "10派0.50元(含税,扣税后0.45元)",
           "planDate": "2026-08-28",
-          "recordDate": null,
-          "exDate": null,
-          "payDate": null,
-          "progress": "股东大会决议通过",
+          "recordDate": "2026-12-18",
+          "exDate": "2026-12-21",
+          "payDate": "2026-12-21",
+          "progress": "实施分配",
           "reportDate": "2026-06-30",
           "divYield": 1.1737089202
         },
