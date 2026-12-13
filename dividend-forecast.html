@@ -1047,6 +1047,7 @@ function bindLike() {
  if (!btn) return;
  btn.onclick = async () => {
  if (state.liked) return;
+ const prevCount = state.likeCount;
  try {
  state.likeCount = (state.likeCount === null ? 0 : state.likeCount) + 1;
  state.liked = true;
@@ -1057,7 +1058,7 @@ function bindLike() {
  renderAll();
  } catch {
  state.liked = false;
- state.likeCount = (state.likeCount === null ? 0 : Math.max((state.likeCount || 1) - 1, 0));
+ state.likeCount = prevCount === null ? 0 : prevCount;
  renderAll();
  }
  };
