@@ -247,18 +247,23 @@ const median = (arr) => [...arr].sort((a, b) => a - b)[Math.floor(arr.length / 2
 const avg = (arr) => arr.reduce((s, x) => s + x, 0) / arr.length;
 function readLS(k) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : null; } catch { return null; } }
 function writeLS(k, v, ttl) { try { if (ttl) localStorage.setItem(k, JSON.stringify({ v, t: Date.now() + ttl })); else localStorage.setItem(k, JSON.stringify(v)); } catch {} }
-function readLSExp(k, ttl) { try { const o = JSON.parse(localStorage.getItem(k) || "null"); if (!o) return null; if (ttl && (!o.t || o.t < Date.now())) return null; return o.v; } catch { return null; } }
+function readLSExp(k, ttl) { try { const o = JSON.parse(localStorage.getItem(k) || "null"); if (!o) return null; if (Array.isArray(o)) return ttl ? null : o; if (ttl && (!o.t || o.t < Date.now())) return null; return o.v; } catch { return null; } }
 
 const API = "/api/div/stockPrice";
 async function fetchJSON(url) {
- const r = await fetch(url);
- if (!r.ok) throw new Error(`数据请求失败（${r.status}）`);
- return r.json();
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`数据请求失败（${r.status}）`);
+  const ct = (r.headers.get("content-type") || "").toLowerCase();
+  if (!ct.includes("json")) throw new Error(`接口未返回 JSON（content-type: ${ct || "unknown"}，疑似 /api 路由缺失或被页面回退吞掉）`);
+  return r.json();
 }
 async function fetchText(url) {
- const r = await fetch(url);
- if (!r.ok) throw new Error(`数据请求失败（${r.status}）`);
- return r.text();
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(`数据请求失败（${r.status}）`);
+  const t = await r.text();
+  const ct = (r.headers.get("content-type") || "").toLowerCase();
+  if (ct.includes("text/html") || /^\s*<!DOCTYPE html/i.test(t)) throw new Error(`接口返回了网页而非数据（${url.split("?")[0]}），疑似 /api 路由缺失或被页面回退吞掉`);
+  return t;
 }
 
 /* ================= 网格股数据（与参考站一致） ================= */
