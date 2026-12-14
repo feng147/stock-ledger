@@ -408,7 +408,7 @@
  <button class="sync-close" data-close="pushMask">✕</button>
  </div>
  <div class="sync-hint">
- 新分红事件（预案 / 登记 / 除息 / 发放）通过 ServerChan 推送到<b>你自己的</b>微信。
+ 新分红事件（预案 / 登记 / 除息 / 发放）与当天到期事件通过 ServerChan 推送到<b>你自己的</b>微信。
  请到 sct.ftqq.com 申请 SendKey 后粘贴到下面；Key 只保存在本机浏览器，不会上传，也不会有任何公共密钥代你推送。
  </div>
  <div class="sync-field">
@@ -420,7 +420,12 @@
  <input type="checkbox" id="scOn" style="width:auto" /> 开启提醒（默认关闭）
  </label>
  </div>
- <div class="sync-hint" style="margin:0">提醒仅在页面打开时检查；关闭页面不会推送。</div>
+ <div class="sync-hint" style="margin:0" id="pushDiag">提醒仅在页面打开时检查；关闭页面不会推送。</div>
+ <div class="sync-foot" style="margin-top:0">
+ <button class="sync-btn" id="pushTest">发送测试消息</button>
+ </div>
+ <div class="sync-hint" id="pushTestMsg" style="display:none;margin:0 0 12px"></div>
+ <div class="sync-hint" style="margin:0">说明：页面打开时检查；关闭页面不会推送，建议每天至少打开一次。</div>
  <div class="sync-foot">
  <button class="sync-btn danger" id="pushClear">清除 Key</button>
  <button class="sync-btn primary" id="pushSave">保存</button>
@@ -615,7 +620,7 @@
  allEvents = evs;
  indexEvents();
  renderAllSections();
- checkAndNotify(); // 同步拉取到新持仓后同样推送提醒
+ checkAndNotify(); checkDueNotify(); // 同步拉取到新持仓后同样推送提醒
  }
  function nowTime() { return new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }); }
  async function pushSync() {
@@ -703,9 +708,11 @@
  function recordsToEvents(stock, records) {
  const out = [];
  (records || []).forEach(rec => {
+ // 统一截成 YYYY-MM-DD：快照是纯日期，实时/F10 可能带时间戳，避免 eventsByDate 键错位
  const ex = dateOnly(rec.exDate), pay = dateOnly(rec.payDate);
- if (rec.planDate) out.push({ date: rec.planDate, type: "plan", stock, rec, ps: rec.ps });
- if (rec.recordDate)out.push({ date: rec.recordDate,type: "record", stock, rec, ps: rec.ps });
+ const plan = dateOnly(rec.planDate), record = dateOnly(rec.recordDate);
+ if (plan) out.push({ date: plan, type: "plan", stock, rec, ps: rec.ps });
+ if (record) out.push({ date: record, type: "record", stock, rec, ps: rec.ps });
  if (ex) out.push({ date: ex, type: "ex", stock, rec, ps: rec.ps, paySameDay: !!(pay && pay === ex) });
  if (pay && (!ex || pay !== ex)) out.push({ date: pay, type: "pay", stock, rec, ps: rec.ps });
  });
@@ -794,6 +801,18 @@
  ? "新分红事件推送到你的微信（ServerChan）· 点此修改"
  : "点此填写你自己的 ServerChan SendKey 以开启提醒（默认关闭）";
  }
+ // 提醒诊断：开关/Key/日志条数/今天待推数/上次失败原因（面板打开时刷新）
+ function refreshPushDiag() {
+ const el = document.getElementById("pushDiag");
+ if (!el) return;
+ const on = pushEnabled(), hasKey = !!scSendKey();
+ const logN = Object.keys(loadPushLog()).length;
+ const dueN = recsReady() ? collectDueEvents().length : -1;
+ const err = lastPushError();
+ el.innerHTML = "当前：开关" + (on ? "已开" : "未开") + " ｜ Key" + (hasKey ? "已配置" : "未配置") +
+ " ｜ 已记录历史事件 " + logN + " 条 ｜ 今天待推 " + (dueN < 0 ? "数据加载中" : dueN + " 条") +
+ (err ? " ｜ 上次失败：" + esc(scErrText(err)) : " ｜ 上次发送：无记录");
+ }
  function eventFingerprint(e) {
  return ((e.stock && e.stock.code) || "?") + "|" + e.type + "|" + (e.date || "");
  }
@@ -844,7 +863,7 @@
  }
  async function sendServerChan(title, desp) {
  const key = scSendKey();
- if (!key) return false; // 没有自己的 SendKey 就不发送（绝不使用内置密钥）
+ if (!key) return { ok: false, code: "nokey", info: "未配置 SendKey" }; // 没有自己的 SendKey 就不发送（绝不使用内置密钥）
  const ctl = new AbortController();
  const to = setTimeout(() => ctl.abort(), 10000);
  try {
@@ -854,46 +873,142 @@
  body: new URLSearchParams({ title, desp }),
  signal: ctl.signal
  });
- return r.ok;
- } catch (e) { return false; }
+ let body = null;
+ try { body = await r.json(); } catch (e2) { body = null; }
+ // ServerChan 业务失败也返回 JSON（如 40001 错误 Key）：只有 code===0 才算真正入库
+ if (!r.ok || !body || !(body.code === 0 || body.code === "0")) {
+ return { ok: false, code: (body && body.code != null) ? body.code : ("http" + r.status), info: (body && (body.info || body.message)) || ("HTTP " + r.status) };
+ }
+ return { ok: true, code: 0, info: "" };
+ } catch (e) { return { ok: false, code: "net", info: (e && e.name === "AbortError") ? "请求超时" : String((e && e.message) || e) }; }
  finally { clearTimeout(to); }
  }
  let notifyRunning = false;
+ let reminderTimer = null;
+ const SC_DUE_LOG_KEY = "mmbf_div_due_log_v1";
+ const SC_LAST_ERR_KEY = "mmbf_div_push_last_error_v1";
+ function loadDueLog() {
+ try { return JSON.parse(localStorage.getItem(SC_DUE_LOG_KEY)) || {}; }
+ catch (e) { return {}; }
+ }
+ function saveDueLog(log) {
+ try {
+ // 只保留 120 天内的到期提醒记录，避免键无限增长
+ const now = Date.now(), keep = {};
+ for (const k in (log || {})) if (log[k] && now - log[k] < 120 * 86400000) keep[k] = log[k];
+ localStorage.setItem(SC_DUE_LOG_KEY, JSON.stringify(keep));
+ } catch (e) {}
+ }
+ function lastPushError() {
+ try { return JSON.parse(localStorage.getItem(SC_LAST_ERR_KEY)) || null; }
+ catch (e) { return null; }
+ }
+ function rememberPushError(res) {
+ try { localStorage.setItem(SC_LAST_ERR_KEY, JSON.stringify({ ts: Date.now(), code: res && res.code, info: (res && res.info) || "" })); } catch (e) {}
+ }
+ function scErrText(res) {
+ if (!res) return "发送失败";
+ if (res.code === "nokey") return "未配置 SendKey";
+ if (res.code === "net") return "网络不可达：" + (res.info || "unknown");
+ if (String(res.code) === "40001") return "Key 无效或未关注公众号（40001）";
+ if (String(res.code) === "40003") return "发送频率超限，请稍后重试（40003）";
+ return "发送失败：" + (res.info || ("code " + res.code));
+ }
+ // 市场日按 Asia/Shanghai 计算：设备时区不是 +8 时也不至于把"今天"判错
+ function marketTodayStr() {
+ try {
+ return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+ } catch (e) { return dayStr(startOfToday()); }
+ }
+ function recsReady() {
+ if (!state.stocks.length) return false;
+ for (const st of state.stocks) if (st.code && (recsByCode[st.code] || []).length) return true;
+ return false;
+ }
  async function checkAndNotify() {
  if (notifyRunning) return;
  // 未开启或未配置自己的 SendKey：不发送，也不"密封"日志
- // （旧版本即使提醒关闭也会把当前事件全部标记为已推送，导致用户之后开启提醒却收不到任何事件）
- if (!pushReady()) return;
+ // 数据未就绪时同样不封存，等 build/render 完成后再试（避免空日志被写成基线）
+ if (!pushReady() || !recsReady()) return;
  notifyRunning = true;
  try {
  const log = loadPushLog();
- // 首次使用：把当前已知事件静默记为已推送，后续只推「新增」事件，避免历史事件刷屏
+ // 首次使用：只把「已过去」的事件静默记为已推送（作为基线），
+ // 今天与未来 90 天内的事件照常推送（单次最多 3 条，避免首次开启刷屏）。
+ // 旧实现把今天/未来事件也一起封存，导致用户当天收不到任何提醒。
  if (!Object.keys(log).length) {
- const base = {};
+ const today = startOfToday();
  for (const st of state.stocks) {
  if (!st.code) continue;
- recordsToEvents(st, recsByCode[st.code] || []).forEach(e => { base[eventFingerprint(e)] = Date.now(); });
+ recordsToEvents(st, recsByCode[st.code] || []).forEach(e => {
+ const d = parseDay(e.date);
+ if (d && d < today) log[eventFingerprint(e)] = Date.now();
+ });
  }
- savePushLog(base);
- return;
+ savePushLog(log);
  }
  const pending = collectNotifiableEvents(log);
  if (!pending.length) return;
+ const MAX_PER_RUN = 3;
  let ok = 0;
- for (let i = 0; i < pending.length; i++) {
- const sent = await sendServerChan(buildNotifyTitle(pending[i].e), buildNotifyDesp(pending[i].e));
- if (!sent) break; // 发送失败：本次不标记，下次打开页面自动重试
+ for (let i = 0; i < pending.length && i < MAX_PER_RUN; i++) {
+ const res = await sendServerChan(buildNotifyTitle(pending[i].e), buildNotifyDesp(pending[i].e));
+ if (!res.ok) { rememberPushError(res); toast("分红提醒发送失败：" + scErrText(res)); break; }
  log[pending[i].fp] = Date.now();
  ok++;
  savePushLog(log);
- // ServerChan 免费版约 5 条/分钟：只在还有后续消息时等待（旧实现最后一笔也会空等 12 秒）
- if (i < pending.length - 1) await new Promise(r => setTimeout(r, 12000));
+ if (i < pending.length - 1 && i < MAX_PER_RUN - 1) await new Promise(r => setTimeout(r, 12000));
  }
  if (ok) toast("已推送 " + ok + " 条分红提醒到微信");
  } catch (e) { /* 推送失败不影响页面 */ }
  finally { notifyRunning = false; }
  }
-
+ // 当天到期提醒：事件日期 == 今天（市场日）时推送一次，与"新增事件"日志分开记录，
+ // 这样旧版本已经把事件封存过的用户，今天仍能收到当天分红提醒。
+ let dueRunning = false;
+ function collectDueEvents() {
+ const today = marketTodayStr();
+ const log = loadDueLog();
+ const out = [];
+ for (const st of state.stocks) {
+ if (!st.code) continue;
+ recordsToEvents(st, recsByCode[st.code] || []).forEach(e => {
+ const ds = dateOnly(e.date);
+ if (!ds || ds !== today) return;
+ const fp = eventFingerprint(e);
+ if (log[fp]) return;
+ out.push({ fp, e });
+ });
+ }
+ return out;
+ }
+ async function checkDueNotify() {
+ if (dueRunning) return;
+ if (!pushReady() || !recsReady()) return;
+ dueRunning = true;
+ try {
+ const pending = collectDueEvents();
+ if (!pending.length) return;
+ const log = loadDueLog();
+ let ok = 0;
+ const MAX_DUE = 5;
+ for (let i = 0; i < pending.length && i < MAX_DUE; i++) {
+ const e = pending[i].e;
+ const res = await sendServerChan("【今日分红】" + buildNotifyTitle(e), buildNotifyDesp(e));
+ if (!res.ok) { rememberPushError(res); toast("今日分红提醒发送失败：" + scErrText(res)); break; }
+ log[pending[i].fp] = Date.now();
+ ok++;
+ saveDueLog(log);
+ if (i < pending.length - 1 && i < MAX_DUE - 1) await new Promise(r => setTimeout(r, 12000));
+ }
+ if (ok) toast("已推送 " + ok + " 条今日分红提醒");
+ } catch (e) { /* 不影响页面 */ }
+ finally { dueRunning = false; }
+ }
+ function startReminderTimer() {
+ if (reminderTimer) clearInterval(reminderTimer);
+ reminderTimer = setInterval(() => { checkDueNotify(); checkAndNotify(); }, 10 * 60 * 1000);
+ }
  // JSONP：彻底绕过 CORS，东方财富 datacenter-web 接口支持 callback= 参数
  function fetchJsonp(url, timeoutMs = 12000) {
  return new Promise((resolve, reject) => {
@@ -1361,7 +1476,7 @@
  allEvents = evs;
  indexEvents();
  const failed = renderAllSections();
- checkAndNotify(); // 发现新分红事件时推送 ServerChan 微信提醒
+ checkAndNotify(); checkDueNotify(); // 新事件与当天到期事件都推
  if (failed.length) toast("部分区块渲染失败：" + failed.join("、"));
  else toast("分红数据已更新");
  } catch (e) {
@@ -1669,6 +1784,7 @@
  const cb = document.getElementById("scOn");
  if (cb) cb.checked = pushEnabled();
  openMask("pushMask");
+ refreshPushDiag();
  });
  document.getElementById("pushSave").addEventListener("click", () => {
  const inp = document.getElementById("scKeyInput");
@@ -1677,8 +1793,11 @@
  setPushEnabled(!!(cb && cb.checked));
  refreshNotifyBtn();
  closeMask("pushMask");
- if (pushReady()) { toast("已开启分红提醒，将推送到你的微信"); checkAndNotify(); }
- else toast(pushEnabled() ? "请先填写你自己的 SendKey" : "已关闭分红提醒");
+ if (pushReady()) {
+ toast("已开启分红提醒：页面打开时检查，当天与新增事件会推送");
+ checkAndNotify();
+ checkDueNotify();
+ } else toast(pushEnabled() ? "请先填写你自己的 SendKey" : "已关闭分红提醒");
  });
  document.getElementById("pushClear").addEventListener("click", () => {
  setScSendKey("");
@@ -1687,6 +1806,17 @@
  const cb = document.getElementById("scOn"); if (cb) cb.checked = false;
  refreshNotifyBtn();
  toast("已清除 SendKey 并关闭提醒");
+ });
+ document.getElementById("pushTest").addEventListener("click", async () => {
+ const msg = document.getElementById("pushTestMsg");
+ if (!msg) return;
+ msg.style.display = "block";
+ if (!scSendKey()) { msg.textContent = "请先填写并保存 SendKey，再发送测试。"; return; }
+ msg.textContent = "发送中…";
+ const res = await sendServerChan("慢慢变富 · 分红提醒测试", "这是一条测试消息；收到即表示 ServerChan 链路正常。\n时间：" + new Date().toLocaleString("zh-CN"));
+ if (res.ok) msg.textContent = "已发送，请查看微信。";
+ else { rememberPushError(res); msg.textContent = "失败：" + scErrText(res); }
+ refreshPushDiag();
  });
 
  // 同步按钮事件
@@ -1743,9 +1873,19 @@
  viewY = now.getFullYear(); viewM = now.getMonth();
  refreshNotifyBtn();
  build();
+ startReminderTimer();
 
- document.addEventListener("visibilitychange", () => { if (!document.hidden && sync.enabled && sync.token && sync.room) pullSync(); });
- window.addEventListener("online", () => { if (sync.enabled && sync.token && sync.room) pullSync(); });
+ document.addEventListener("visibilitychange", () => {
+ if (document.hidden) return;
+ checkDueNotify();
+ checkAndNotify();
+ if (sync.enabled && sync.token && sync.room) pullSync();
+ });
+ window.addEventListener("online", () => {
+ checkDueNotify();
+ checkAndNotify();
+ if (sync.enabled && sync.token && sync.room) pullSync();
+ });
 </script>
 </body>
 </html>
